@@ -112,10 +112,6 @@ python src/voi.py          # Value of Information analysis
 python src/analyze.py      # Compute summary.json and print tables
 ```
 
-### 4. Compiling the Paper
-Upload `paper/paper.tex` and `paper/figures/` to Overleaf (with `neurips_2024.sty`) or compile locally with `pdflatex`.
-
----
 
 ## Citation
 If you use this code or build upon this work, please cite:
