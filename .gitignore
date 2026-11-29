@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.pkl
+data/
+third_party/
+*.aux
+*.log
+*.out

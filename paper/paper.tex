@@ -1,0 +1,186 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{subcaption}
+
+\hypersetup{colorlinks=true, linkcolor=blue!60!black, citecolor=blue!60!black, urlcolor=blue!60!black}
+
+\title{\textbf{Belief-Based Power Management for Wireless Intracortical Brain--Computer Interfaces}}
+\author{
+  \textbf{Selin Ozgursoy}\\
+  Stanford University\\
+  \texttt{selinoz@stanford.edu}
+}
+\date{AA228/CS238: Decision Making Under Uncertainty}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Wireless intracortical brain--computer interfaces (BCIs) are severely constrained by battery capacity and cortical tissue heating limits. Streaming neural features to an external decoder maximizes decoding accuracy, but the wireless radio dominates implant power ($\approx 17\text{ mW}$ for a 96-channel array). Conversely, on-implant decoding reduces power by an order of magnitude at the cost of lower accuracy. Today, this accuracy--power trade-off is fixed at design time, even though a user's motor engagement and decoding difficulty fluctuate moment to moment. We formulate dynamic BCI power management as a 15-state Partially Observable Markov Decision Process (POMDP) that selects every $50\text{ ms}$ among \textsc{Sleep}, \textsc{Local}, and \textsc{Main} under uncertainty about user intent and local decoder reliability. Evaluated via trace-driven replay on real macaque M1 recordings (\texttt{MC\_RTT}) across three usage profiles, offline SARSOP policies reduce average power by $36.7\%$ relative to always-on streaming under intermittent use ($11.57\text{ mW}$ vs.\ $18.26\text{ mW}$) within a $5\%$ active-error budget, and by $36.3\%$ relative to always-on local decoding ($0.83\text{ mW}$ vs.\ $1.31\text{ mW}$). Strikingly, QMDP matches or slightly outperforms SARSOP across most regimes. An explicit Value of Information (VoI) analysis explains this result: once cold-start transients and rest jitter are included in the cost of waking, pure information-gathering wakes pay off in fewer than $3\%$ of asleep steps. Finally, DAgger-distilled depth-6 decision trees ($71.6$ nodes on average) replicate $95.5\%$ of SARSOP actions with negligible cost loss, demonstrating that belief-based power management can be compiled into ultra-low-power on-implant logic.
+\end{abstract}
+
+\section{Introduction}
+Power dissipation is a central barrier to fully implantable, everyday-use wireless intracortical brain--computer interfaces (BCIs). Channel counts are capped by the implant's power budget~\cite{evenchen2020}, and cortical implants must stay below roughly $80\text{ mW/cm}^2$ to prevent thermally induced tissue damage~\cite{zhou2025}. In a 96-channel wireless implant, the radio typically dominates power consumption at $\approx 17\text{ mW}$~\cite{jiang2020}. Decoding motor intent directly on the implant reduces transmitted bitrates by roughly three orders of magnitude~\cite{shaikh2018}, but small on-implant decoders are substantially less accurate than large external recurrent decoders.
+
+Existing BCIs fix this trade-off at design time: they either stream continuously, decode exclusively on-implant, or statically prune channels~\cite{pandey2025}. Yet the optimal operating mode changes continuously. During idle periods, minimal monitoring suffices; during routine reaches, an on-implant decoder is adequate; during difficult movements, full external decoding is warranted.
+
+We formulate adaptive BCI power management as sequential decision making under uncertainty~\cite{kochenderfer2022}. Every $\Delta t = 50\text{ ms}$, the implant chooses among \textsc{Sleep} (8-channel monitor, no decoding), \textsc{Local} (on-implant 4-tap linear decoder), and \textsc{Main} (streaming to an external GRU decoder). Because observations are noisy and mode-dependent, sleeping saves power today at the risk of missing movement onsets and incurring cold-start decoding errors tomorrow.
+
+\section{Related Work}
+Power-saving BCI research has focused primarily on hardware-level optimizations: spike-band power compression~\cite{evenchen2020}, ultra-low-power spike processors~\cite{jiang2020}, neuromorphic on-chip decoders~\cite{shaikh2018,zhou2025}, and static ML-guided channel/resolution pruning~\cite{pandey2025}. These approaches lower static power per channel or bit, whereas we dynamically adapt the sensing and transmission regime to inferred user intent. In POMDP planning~\cite{kochenderfer2022}, point-based solvers such as SARSOP~\cite{kurniawati2008} compute near-optimal policies over reachable belief spaces, QMDP ignores active information gathering by assuming full observability after one step, and online Monte Carlo planning (POMCP)~\cite{silver2010} trades offline precomputation for online UCT search. Policy distillation via DAgger~\cite{ross2011} compresses belief-space policies into compact classifiers suitable for microwatt hardware.
+
+\section{Approach and POMDP Formulation}
+
+\subsection{Neural Data, Decoders, and Cold-Start Modeling}
+We use the Neural Latents Benchmark \texttt{MC\_RTT} dataset~\cite{odoherty2017,pei2021} (130 sorted M1 units from a macaque performing self-paced random-target reaches). We stitch the $600\text{ ms}$ segments into continuous streams by exact spike-count matching against the $200\text{ ms}$ forward-prediction tails, then rebin spikes and 2D hand velocity $\mathbf{v}_t$ to $\Delta t = 50\text{ ms}$. Spike counts are variance-stabilized via $\sqrt{s}$ and standardized on training blocks.
+
+We partition the continuous data into 4 contiguous blocks and evaluate rotated folds (2 blocks train, 1 block calibration, 1 block held-out test; $NF=3$ rotations). Decoders are trained strictly on training blocks, and all POMDP parameters, discretization edges, and confidence models are fitted strictly on the calibration block:
+\begin{itemize}
+    \item \textbf{\textsc{Local} decoder:} A 4-tap ($200\text{ ms}$) Ridge Wiener filter ($\alpha = 1000$), modeling an on-implant linear decoder.
+    \item \textbf{\textsc{Main} decoder:} A 96-unit GRU over a $W=16$ bin ($800\text{ ms}$) window, trained with AdamW, $20\%$ channel dropout, and cold-start window masking.
+    \item \textbf{Cold-start evaluation:} Both decoders are evaluated at every wake age $k \in \{1,\dots,W\}$ by zeroing bins older than $k$. Normalized squared velocity error is $e_t = \|\hat{\mathbf{v}}_t - \mathbf{v}_t\|_2^2 / s_2$ (normalized by training mean squared active speed $s_2$). In \textsc{Sleep}, $\hat{\mathbf{v}}_t = \mathbf{0}$.
+\end{itemize}
+
+\subsection{Hardware Energy Model}
+From published 96-channel implant figures~\cite{evenchen2020,jiang2020} ($p_{\text{ch}}=0.010\text{ mW/ch}$, $n_{\text{ch}}=96$, $n_{\text{mon}}=8$, $p_{\text{static}}=0.10\text{ mW}$, $p_{\text{dec}}=0.20\text{ mW}$, $p_{\text{cmd}}=0.05\text{ mW}$, $p_{\text{radio}}=17.0\text{ mW}$):
+\[
+P(\textsc{Sleep}) = 0.18\text{ mW}, \quad P(\textsc{Local}) = 1.31\text{ mW}, \quad P(\textsc{Main}) = 18.26\text{ mW}.
+\]
+Mode switches incur settling/setup overhead $SW(m_{t-1}, a_t)$: waking from \textsc{Sleep} pays $(n_{\text{ch}}-n_{\text{mon}})p_{\text{ch}} = 0.88\text{ mW}$, and entering \textsc{Main} pays $17.0\text{ mW}$ of radio link setup. Total per-interval power is $C(m_{t-1}, a_t) = P(a_t) + SW(m_{t-1}, a_t)$.
+
+\subsection{15-State POMDP}
+We define $(\mathcal{S}, \mathcal{A}, \mathcal{O}, T, O, R, \gamma)$ with $\gamma = 0.97$:
+\begin{itemize}
+    \item \textbf{States ($\vert\mathcal{S}\vert = 15$):} $s_t = (g_t, m_{t-1})$, combining previous mode $m_{t-1} \in \{\textsc{Sleep}, \textsc{Local}, \textsc{Main}\}$ with latent engagement/difficulty $g_t \in \{\text{idle}, \text{pause}, \text{prep}, \text{active-easy}, \text{active-hard}\}$. Active bins have $\|\mathbf{v}_t\|_2 > 10\text{ mm/s}$, \text{prep} is the $100\text{ ms}$ pre-onset window, and active bins are split at the calibration-set median of the smoothed error gap $e_{\text{L}} - e_{\text{M}}$ into easy and hard.
+    \item \textbf{Actions ($\vert\mathcal{A}\vert = 3$):} $a_t \in \{\textsc{Sleep}, \textsc{Local}, \textsc{Main}\}$.
+    \item \textbf{Observations ($\vert\mathcal{O}\vert = 24$):} In \textsc{Sleep}, an 8-unit logistic engagement detector outputs $Q_S=6$ quantiles. When awake, the implant observes a joint symbol from a full-array engagement detector ($Q_A=6$) and a local-decoder difficulty classifier ($Q_C=3$), giving $18$ awake observations.
+    \item \textbf{Reward:} With cold-start indicator $c = \mathbb{I}[m_{t-1}=\textsc{Sleep}]$ and lag penalty $\kappa = 1.0$,
+    \[
+        R(s, a) = -\sum_{g'} T_g(g' \mid g)\,\bar{e}(g', a, c) - \kappa\,\mathbb{I}[m_{t-1}=\textsc{Sleep}]\sum_{g'\ge 3} T_g(g' \mid g) - \lambda\,C(m_{t-1}, a).
+    \]
+\end{itemize}
+
+\subsection{Solvers, Baselines, and Distillation}
+We compare offline \textbf{SARSOP}~\cite{kurniawati2008} (precision $10^{-3}$, timeout $1\text{ s}$), \textbf{QMDP}, \textbf{online POMCP}~\cite{silver2010} ($100\text{--}5{,}000$ sims/step, depth $8$, $c=0.5$), a \textbf{hindsight oracle}, \textbf{fixed modes}, \textbf{static channel pruning}, and a \textbf{280-rule threshold baseline}. We also distill SARSOP via 2 rounds of \textbf{DAgger}~\cite{ross2011} into a depth-6 decision tree over 8 cheap on-implant features.
+
+\section{Experimental Setup}
+Every observation and decoding error in our trace-driven simulator comes from a real held-out test bin. We compose $20{,}000$-step ($1{,}000\text{ s}$) streams under three usage profiles: \textbf{Native replay} ($59\%$ active), \textbf{Intermittent use} ($25\%$ active; mean $5\text{ s}$ deep-rest stretches alternating with geometric bursts of $4$ movement bouts), and \textbf{Sparse use} ($6\%$ active; mean $30\text{ s}$ idle stretches). We sweep $\lambda \in \{0.001, 0.002, 0.003, 0.005, 0.01, 0.03, 0.1, 0.3\}$ and report power (mW), active-control error $e_{\text{act}}$, miss rate, latency (ms), and empirical objective $J = \bar{e}_{\text{all}} + \kappa\,\text{Pr}(\text{active}_t \land m_{t-1}=\textsc{Sleep}) + \lambda\,\bar{P}$.
+
+\section{Results and Analysis}
+
+\subsection{Decoder, Detector, and Cold-Start Characterization}
+Across 3 folds, warm \textsc{Local} reaches $R^2 = 0.365 \pm 0.019$ ($e_{\text{act}}=0.551$) and warm \textsc{Main} reaches $R^2 = 0.546 \pm 0.035$ ($e_{\text{act}}=0.427$). Figure~\ref{fig:model} shows three structural properties of the data: (a) \textsc{Main} provides its largest advantage during \text{active-hard} bins ($0.410$ vs.\ $0.819$ for \textsc{Local}); (b) cold starts after \textsc{Sleep} elevate error to $0.758$ (\textsc{Local}) and $0.762$ (\textsc{Main}) at $50\text{ ms}$; and (c) the 8-unit sleep monitor separates active from idle ($\text{AUC}=0.800$, vs.\ $0.845$ full-array), while preparatory activity is only weakly separable ($\text{AUC}=0.546$).
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig2_model_coldstart.pdf}
+    \caption{Empirical model characterization on held-out \texttt{MC\_RTT} data: (a) decoding error by hidden state and mode, (b) cold-start error transients after \textsc{Sleep}, and (c) 8-unit monitor observation distributions.}
+    \label{fig:model}
+\end{figure}
+
+\subsection{Accuracy--Power Frontier}
+Figure~\ref{fig:frontier} and Table~\ref{tab:summary} summarize the accuracy--power frontiers. Under \textbf{intermittent use}, SARSOP ($11.57\text{ mW}$) and QMDP ($11.34\text{ mW}$) cut power by $36.7\text{--}37.9\%$ relative to \textsc{Always-Main} ($18.26\text{ mW}$) within a $+5\%$ active-error budget, outperforming the test-set Pareto-optimal threshold rule ($14.02\text{ mW}$). Relative to \textsc{Always-Local} ($1.31\text{ mW}$), SARSOP and QMDP reduce power by $36.3\%$ ($0.83\text{ mW}$). Under \textbf{sparse use}, sleeping through $30\text{ s}$ idle periods causes $\approx 23\%$ missed onsets even at $\lambda=0.001$ ($e_{\text{act}}=0.472$, $+8.2\%$ above \textsc{Always-Main}), indicating that a smaller $\lambda$ (e.g., $10^{-4}$) is needed to reach the $+5\%$ \textsc{Main} budget.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig1_frontier.pdf}
+    \caption{Accuracy--power frontiers across native, intermittent, and sparse usage profiles (3-fold mean; error bars show $\pm 1$ SD for SARSOP).}
+    \label{fig:frontier}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Minimum Average Power (mW) Within $+5\%$ of Fixed-Mode Active Error (3-Fold Mean $\pm$ SD; N/R = Not Reachable).}
+\label{tab:summary}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Profile / Target & Always-Fixed & Best Rule$^\dagger$ & QMDP & SARSOP & Oracle \\
+\midrule
+Native / \textsc{Main} & $18.27$ & $17.44 \pm 0.25$ & $16.49 \pm 2.34$ & $18.20 \pm 0.05$ & $7.48 \pm 0.42$ \\
+Native / \textsc{Local} & $1.31$ & $0.98 \pm 0.08$ & $1.27 \pm 0.06$ & $1.29 \pm 0.03$ & $1.02 \pm 0.03$ \\
+\midrule
+Intermittent / \textsc{Main} & $18.26$ & $14.02 \pm 0.76$ & $11.34 \pm 1.62$ & $11.57 \pm 2.20$ & $3.23 \pm 0.20$ \\
+Intermittent / \textsc{Local} & $1.31$ & $0.74 \pm 0.10$ & $0.83 \pm 0.03$ & $0.83 \pm 0.03$ & $0.54 \pm 0.01$ \\
+\midrule
+Sparse / \textsc{Main} & $18.26$ & $10.39 \pm 1.71$ & N/R & N/R & $0.97 \pm 0.27$ \\
+Sparse / \textsc{Local} & $1.31$ & $0.54 \pm 0.04$ & $0.69 \pm 0.21$ & $1.32 \pm 0.72$ & $0.27 \pm 0.03$ \\
+\bottomrule
+\multicolumn{6}{@{}l}{\footnotesize $^\dagger$Selected optimistically on the test-set Pareto frontier across 280 threshold rules.}
+\end{tabular}
+\end{table}
+
+\subsection{Why QMDP Matches SARSOP: Value of Information Analysis}
+A striking finding is that QMDP matches or slightly outperforms SARSOP across all three profiles (Fig.~\ref{fig:distill}b; mean $J$: $0.2307$ vs.\ $0.2307$ on intermittent, $0.0790$ vs.\ $0.0793$ on sparse). To diagnose why active information gathering adds minimal value, we compute the Value of Information (VoI) of receiving an awake observation vs.\ a sleep observation while holding mode fixed at \textsc{Sleep}:
+\[
+\text{VoI}(b) = \frac{1}{\lambda}\left[\sum_{o} P_A(o\mid b)\,V(b'_{A,o}) - \sum_{o} P_S(o\mid b)\,V(b'_{S,o})\right],
+\]
+and compare it against the full one-step \emph{look cost} $[R(b,\textsc{Sleep}) - \max(R(b,\textsc{Local}), R(b,\textsc{Main}))]/\lambda$. As shown in Fig.~\ref{fig:voi}, at $\lambda=0.03$, peak VoI ($0.84\text{ mW}$ for 8 units; $1.59\text{ mW}$ for 1 unit) never exceeds raw wake power ($2.01\text{--}2.15\text{ mW}$). Even at $\lambda=0.003$, where peak VoI reaches $4.02\text{--}5.83\text{ mW}$, the median full look cost is $11.86\text{ mW}$ due to cold-start and rest-jitter errors, so VoI exceeds the full look cost in only $2.1\%$ (8-unit) and $2.9\%$ (1-unit) of asleep steps.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\textwidth]{figures/fig3_voi.pdf}
+    \caption{Value of Information (mW-equivalent) versus full one-step look cost and raw wake power across engagement beliefs at $\lambda = 0.003$ and $\lambda = 0.03$.}
+    \label{fig:voi}
+\end{figure}
+
+\subsection{Policy Distillation and Online Planning}
+Across all 72 main-suite conditions, SARSOP averages $242.7$ $\alpha$-vectors. DAgger-distilled depth-6 trees average $71.6$ nodes and achieve $95.5\%$ action agreement with SARSOP (Fig.~\ref{fig:distill}a) with negligible $J$ loss, enabling microwatt on-chip execution. Conversely, online POMCP (Fig.~\ref{fig:stress}d) trails SARSOP by $+9.6\%$ at $\lambda=0.003$ and $+21.9\%$ at $\lambda=0.03$ even at $5{,}000$ simulations/step ($2.1\text{--}2.2\text{ ms/step}$), because finite-horizon UCB1 variance causes spurious \textsc{Main} activations ($3.4\text{--}7.5\%$ of steps vs.\ $0\%$ for SARSOP).
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/fig6_distillation_qmdp.pdf}
+    \caption{(a) Action agreement between DAgger-distilled depth-6 decision trees and SARSOP across $\lambda$. (b) Relative objective gap between QMDP and SARSOP.}
+    \label{fig:distill}
+\end{figure}
+
+\subsection{Robustness and Hardware Sensitivity}
+Figure~\ref{fig:stress} and Fig.~\ref{fig:energy} summarize four deployment stress tests:
+\begin{itemize}
+    \item \textbf{Monitor size (Fig.~\ref{fig:stress}a):} On sparse streams ($\lambda=0.03$), a \textbf{2-unit monitor} ($\text{AUC}=0.735$) minimizes total cost $J$ ($0.0717$ vs.\ $0.0751$ for 8 units and $0.0803$ for 32 units) because always-on front-end power dominates during long idle stretches.
+    \item \textbf{Profile misspecification (Fig.~\ref{fig:stress}b):} Assuming $\hat{\tau}_{\text{idle}} \in \{1, 30\}\text{ s}$ when true $\tau_{\text{idle}}=5\text{ s}$ increases $J$ by only $3.0\text{--}4.1\%$, rising to $12.8\%$ only under $24\times$ misspecification ($\hat{\tau}=120\text{ s}$).
+    \item \textbf{Recording drift (Fig.~\ref{fig:stress}c):} Under combined gain drift ($\sigma=0.3$) and $20\%$ unit dropout, SARSOP active error rises from $0.576$ to $0.668$ (vs.\ $0.561 \to 0.631$ for \textsc{Always-Local}) while maintaining $0.69\text{ mW}$ power.
+    \item \textbf{Radio power scaling (Fig.~\ref{fig:energy}):} Lowering $p_{\text{radio}}$ from $17\text{ mW}$ to $3\text{ mW}$ and $1\text{ mW}$ shifts the optimal policy smoothly into true 3-mode operation at $\lambda=0.03$ (\textsc{Main} share rises from $0\%$ to $23.9\%$ and $55.4\%$).
+\end{itemize}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig4_stress_tests.pdf}
+    \caption{Deployment stress tests: (a) monitor channel count vs.\ cost $J$, (b) usage-profile misspecification, (c) simulated recording drift, and (d) online POMCP scaling relative to SARSOP.}
+    \label{fig:stress}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/fig5_energy_modes.pdf}
+    \caption{SARSOP mode share (\textsc{Sleep}, \textsc{Local}, \textsc{Main}) as a function of \textsc{Main} radio power $p_{\text{radio}} \in \{1, 3, 17\}\text{ mW}$ across $\lambda \in \{0.003, 0.03, 0.3\}$ (intermittent use).}
+    \label{fig:energy}
+\end{figure}
+
+\section{Discussion, Limitations, and Conclusion}
+We formulated dynamic power management for wireless intracortical BCIs as a 15-state POMDP and evaluated it on real motor-cortex recordings. Belief-based policies reduce average power by $\approx 37\%$ under intermittent use while preserving decoding accuracy, and compile via DAgger into compact 72-node decision trees. Our VoI analysis reveals that because waking incurs high energy and cold-start costs, active information gathering rarely pays off---explaining why QMDP is near-optimal.
+
+\textbf{Limitations and Future Work.} First, the $1\text{ s}$ SARSOP timeout left $69/72$ problems with non-zero duality gaps (up to $21.9\%$ relative gap in sparse regimes); increasing the timeout to $15\text{--}30\text{ s}$ and evaluating all 4 folds will tighten optimality bounds. Second, drift and misspecification sweeps were run at $\lambda=0.03$ (2-mode regime); extending them to $\lambda=0.003$ will test 3-mode robustness. Third, closed-loop human use may exhibit adaptive neural feedback that alters transition dynamics.
+
+\begin{thebibliography}{11}
+\bibitem{evenchen2020} N. Even-Chen et al., ``Power-saving design opportunities for wireless intracortical brain--computer interfaces,'' \emph{Nature Biomedical Engineering}, vol. 4, pp. 984--996, 2020.
+\bibitem{zhou2025} B. Zhou and A. Basu, ``An energy-efficient spiking neural network with continuous learning for self-adaptive brain-machine interface,'' 2025.
+\bibitem{jiang2020} Z. Jiang et al., ``A 6.3-nanowatt-per-channel 96-channel neural spike processor for a movement-intention-decoding brain-computer-interface implant,'' 2020.
+\bibitem{shaikh2018} S. Shaikh et al., ``Real-time closed loop neural decoding on a neuromorphic chip,'' 2018.
+\bibitem{pandey2025} A. Pandey et al., ``Neural recording power optimization through machine learning guided resolution reconfiguration,'' 2025.
+\bibitem{kochenderfer2022} M. J. Kochenderfer, T. A. Wheeler, and K. H. Wray, \emph{Algorithms for Decision Making}. MIT Press, 2022.
+\bibitem{kurniawati2008} H. Kurniawati, D. Hsu, and W. S. Lee, ``SARSOP: Efficient point-based POMDP planning by approximating optimally reachable belief spaces,'' in \emph{Proc. RSS}, 2008.
+\bibitem{silver2010} D. Silver and J. Veness, ``Monte-Carlo planning in large POMDPs,'' in \emph{NeurIPS}, 2010.
+\bibitem{ross2011} S. Ross, G. Gordon, and D. Bagnell, ``A reduction of imitation learning and structured prediction to no-regret online learning,'' in \emph{AISTATS}, 2011.
+\bibitem{odoherty2017} J. E. O'Doherty et al., ``Nonhuman primate reaching with multichannel sensorimotor cortex electrophysiology,'' \emph{Zenodo}, 2017.
+\bibitem{pei2021} F. Pei et al., ``Neural Latents Benchmark '21: Evaluating latent variable models of neural population activity,'' in \emph{NeurIPS Datasets and Benchmarks}, 2021.
+\end{thebibliography}
+
+\end{document}
