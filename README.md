@@ -1,10 +1,5 @@
 # Belief-Based Power Management for Wireless Intracortical Brain–Computer Interfaces
 
-**Author:** Selin Ozgursoy (`selinoz@stanford.edu`)  
-**Course:** AA228/CS238 — Decision Making Under Uncertainty, Stanford University  
-
----
-
 ## Overview
 
 Wireless intracortical brain–computer interfaces (BCIs) are tightly constrained by battery capacity and cortical tissue heating limits ($\approx 80\text{ mW/cm}^2$). Streaming neural features to an external decoder maximizes decoding accuracy, but the wireless radio dominates implant power ($\approx 17\text{ mW}$ for a 96-channel array). Conversely, on-implant decoding cuts power by an order of magnitude at the cost of lower decoding accuracy.
