@@ -2,10 +2,6 @@
 
 A wireless BCI implant spends most of its power on the radio and most of its day waiting. This project treats the implant's power manager as a partially observable Markov decision process: every 50 ms it chooses **SLEEP**, **LOCAL** (decode on the implant, send only the command) or **MAIN** (stream to a larger external decoder), while tracking a belief over what the user is doing. Every observation and decoding error in the evaluation is a held-out bin of a real 130-unit motor-cortex recording.
 
-📄 [Paper (PDF)](paper/paper.pdf) · 📝 [Blog post](blog/bci-power-pomdp.html) (renders via GitHub Pages) · 📊 [Results](results/)
-
-![Accuracy–power frontiers](figures/fig_frontier.png)
-
 ## Key results
 
 | Usage profile | Always streaming | Adaptive (SARSOP) | Accuracy cost |
