@@ -1,4 +1,4 @@
-"""Explicit value of information (Kochenderfer et al. 2022, value of information; POMDP value functions).
+"""Explicit value of information.
 For an asleep implant with belief b, compare the expected value-to-go after receiving the awake observation
 versus the sleep observation, holding the mode fixed at SLEEP so that only the information differs:
     VOI(b) = sum_o P_A(o|b) V(b'_{A,o}) - sum_o P_S(o|b) V(b'_{S,o}),   V(b) = max_alpha alpha.b  (SARSOP)
