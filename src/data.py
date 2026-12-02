@@ -1,5 +1,5 @@
-"""Load the NLB MC_RTT recording (O'Doherty et al., monkey Indy, M1 Utah array),
-stitch its 600 ms segments back into a continuous stream, rebin to the decision interval."""
+"""Load the NLB MC_RTT recording (O'Doherty et al.),
+stitch its 600 ms segments back into a continuous stream, and rebin to the decision interval."""
 import h5py, numpy as np
 
 def load_rtt(path, verbose=False):
